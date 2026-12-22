@@ -14,6 +14,10 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        // Core published locally (publishToMavenLocal) before it is on GitHub Packages
+        mavenLocal {
+            content { includeGroup("io.fastpix.data") }
+        }
         google()
         mavenCentral()
         maven {

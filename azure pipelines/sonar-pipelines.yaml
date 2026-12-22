@@ -1,0 +1,97 @@
+trigger:
+  branches:
+    include:
+      - '**'
+
+pr: none
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  SERVICE_CONNECTION: 'sdk_sonar'
+  ORGANIZATION: 'fastpix'
+  CLIPROJECTKEY: 'FastPix_android-exoplayer-data-sdk'
+  PROJECT_NAME: 'android-exoplayer-data-sdk'
+  GITHUB_REPO: 'github.com/FastPix/test-azure-github-sync.git'
+
+stages:
+
+# =========================================================
+# STAGE 1: SONARCLOUD SCAN + QUALITY GATE
+# =========================================================
+- stage: SonarScan
+  displayName: 'SonarCloud Scan and Quality Gate'
+  jobs:
+  - job: Sonar
+    displayName: 'Sonar Analysis'
+    steps:
+
+    - checkout: self
+      clean: true
+      fetchDepth: 0
+
+    - task: SonarCloudPrepare@2
+      displayName: 'Prepare SonarCloud Analysis'
+      inputs:
+        SonarCloud: '$(SERVICE_CONNECTION)'
+        organization: '$(ORGANIZATION)'
+        scannerMode: 'CLI'
+        configMode: 'manual'
+        cliProjectKey: '$(CLIPROJECTKEY)'
+        cliProjectName: '$(PROJECT_NAME)'
+        cliSources: '.'
+        extraProperties: |
+          sonar.qualitygate.wait=true
+          sonar.qualitygate.timeout=300
+
+    - task: SonarCloudAnalyze@2
+      displayName: 'Run SonarCloud Analysis and Quality Gate'
+
+    - task: SonarCloudPublish@2
+      displayName: 'Publish SonarCloud Quality Gate'
+      condition: always()
+      inputs:
+        pollingTimeoutSec: '300'
+
+# =========================================================
+# STAGE 2: PUSH TO GITHUB (only if Stage 1 passed)
+# =========================================================
+- stage: PushToGitHub
+  displayName: 'Push to GitHub'
+  dependsOn: SonarScan
+  condition: succeeded()
+  jobs:
+  - job: Push
+    displayName: 'Push verified code to GitHub'
+    steps:
+
+    - checkout: self
+      clean: true
+      fetchDepth: 0
+      persistCredentials: false
+
+    - bash: |
+        set -euo pipefail
+        : "${GITHUB_PAT:?GITHUB_PAT is empty}"
+        : "${GITHUB_REPO:?GITHUB_REPO is empty}"
+
+        # Encode the token and mask the encoded value immediately
+        AUTH=$(printf 'x-access-token:%s' "$GITHUB_PAT" | base64 -w0)
+        echo "##vso[task.setsecret]$AUTH"
+
+        BRANCH="${BUILD_SOURCEBRANCH#refs/heads/}"
+        echo "Pushing commit $BUILD_SOURCEVERSION to GitHub branch: $BRANCH"
+
+        # Pass the auth header through env, not the command line
+        export GIT_TERMINAL_PROMPT=0
+        export GIT_CONFIG_COUNT=1
+        export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+        export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH"
+
+        git push "https://${GITHUB_REPO}" \
+          "${BUILD_SOURCEVERSION}:refs/heads/${BRANCH}"
+      displayName: 'Push commit to GitHub'
+      env:
+        GITHUB_PAT: $(GITHUB_PAT)
+        GITHUB_REPO: $(GITHUB_REPO)
